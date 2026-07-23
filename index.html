@@ -25,6 +25,15 @@
             <span class="brand-badge"><i class="fa-solid fa-bolt"></i> إنجز</span>
             <h2>قائمة المهام اليومية</h2>
         </div>
+        <div class="rewards-bar" id="rewards-bar">
+            <div class="rewards-stat level-stat"><i class="fa-solid fa-star"></i> <span id="level-label">المستوى 1 - مبتدئ</span></div>
+            <div class="rewards-stat points-stat"><i class="fa-solid fa-coins"></i> <span id="points-label">0 نقطة</span></div>
+            <div class="rewards-stat streak-stat"><i class="fa-solid fa-fire"></i> <span id="streak-label">0 يوم</span></div>
+            <div class="rewards-progress-wrap">
+                <div class="rewards-progress-track"><div class="rewards-progress-fill" id="progress-fill"></div></div>
+                <span class="rewards-progress-label" id="progress-label">0/100</span>
+            </div>
+        </div>
         <div class="header-buttons">
             <button id="btn-add" class="btn-add" title="إضافة مهمة جديدة"><i class="fa-solid fa-plus"></i></button>
             <button id="btn-dark" title="تغيير المظهر"><i class="fa-solid fa-moon"></i></button>
@@ -74,6 +83,134 @@
             })
         })
         saveTasks(tasks)
+    }
+
+    // ================= نظام المكافآت =================
+    const REWARDS_KEY = "myTaskRewards"
+    const POINTS_PER_TASK = 10
+    const POINTS_PER_LEVEL = 100
+    const LEVEL_TITLES = ["مبتدئ", "نشيط", "محترف", "خبير", "بطل الإنجاز", "أسطورة"]
+
+    function defaultRewards() {
+        return { points: 0, streak: 0, lastCompletionDate: null }
+    }
+
+    function loadRewards() {
+        let raw = localStorage.getItem(REWARDS_KEY)
+        if (!raw) return defaultRewards()
+        try {
+            let parsed = JSON.parse(raw)
+            return Object.assign(defaultRewards(), parsed)
+        } catch (e) {
+            return defaultRewards()
+        }
+    }
+
+    function saveRewards(rewards) {
+        localStorage.setItem(REWARDS_KEY, JSON.stringify(rewards))
+    }
+
+    function levelInfo(points) {
+        let level = Math.floor(points / POINTS_PER_LEVEL) + 1
+        let titleIndex = Math.min(level - 1, LEVEL_TITLES.length - 1)
+        let title = LEVEL_TITLES[titleIndex]
+        let pointsInLevel = points % POINTS_PER_LEVEL
+        return { level: level, title: title, pointsInLevel: pointsInLevel }
+    }
+
+    function todayString() {
+        return new Date().toDateString()
+    }
+
+    function updateRewardsUI() {
+        let rewards = loadRewards()
+        let info = levelInfo(rewards.points)
+
+        document.getElementById("level-label").textContent = "المستوى " + info.level + " - " + info.title
+        document.getElementById("points-label").textContent = rewards.points + " نقطة"
+        document.getElementById("streak-label").textContent = rewards.streak + " يوم"
+
+        let percent = (info.pointsInLevel / POINTS_PER_LEVEL) * 100
+        document.getElementById("progress-fill").style.width = percent + "%"
+        document.getElementById("progress-label").textContent = info.pointsInLevel + "/" + POINTS_PER_LEVEL
+    }
+
+    function showRewardToast(text, isLevelUp) {
+        let toast = document.createElement("div")
+        toast.className = "reward-toast" + (isLevelUp ? " level-up" : "")
+        toast.textContent = text
+        document.body.appendChild(toast)
+        requestAnimationFrame(function () {
+            toast.classList.add("show")
+        })
+        setTimeout(function () {
+            toast.classList.remove("show")
+            setTimeout(function () { toast.remove() }, 350)
+        }, 1800)
+    }
+
+    function spawnConfetti() {
+        let colors = ["#22c55e", "#3b82f6", "#f59e0b", "#ef4444", "#a855f7"]
+        for (let i = 0; i < 24; i++) {
+            let piece = document.createElement("div")
+            piece.className = "confetti-piece"
+            piece.style.left = Math.random() * 100 + "vw"
+            piece.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)]
+            piece.style.animationDelay = (Math.random() * 0.2) + "s"
+            document.body.appendChild(piece)
+            piece.addEventListener("animationend", function () { piece.remove() })
+        }
+    }
+
+    // نبضة بصرية خفيفة عند إكمال المهمة، عبر Web Animations API حتى لا تتعارض مع خاصية animation الأساسية للعنصر (slideIn)
+    function pulseElement(el) {
+        el.animate(
+            [
+                { transform: "scale(1)" },
+                { transform: "scale(1.035)" },
+                { transform: "scale(1)" }
+            ],
+            { duration: 350, easing: "ease" }
+        )
+    }
+
+    // تُستدعى عند إكمال مهمة: تضيف نقاط، وتحدث السلسلة اليومية، وتتحقق من الترقية للمستوى التالي
+    function rewardTaskCompletion() {
+        let rewards = loadRewards()
+        let before = levelInfo(rewards.points)
+
+        rewards.points += POINTS_PER_TASK
+
+        let today = todayString()
+        if (rewards.lastCompletionDate !== today) {
+            let yesterday = new Date()
+            yesterday.setDate(yesterday.getDate() - 1)
+            if (rewards.lastCompletionDate === yesterday.toDateString()) {
+                rewards.streak += 1
+            } else {
+                rewards.streak = 1
+            }
+            rewards.lastCompletionDate = today
+        }
+
+        let after = levelInfo(rewards.points)
+        saveRewards(rewards)
+        updateRewardsUI()
+
+        if (after.level > before.level) {
+            showRewardToast("🎉 ترقية! وصلت للمستوى " + after.level + " - " + after.title, true)
+            spawnConfetti()
+        } else {
+            showRewardToast("+" + POINTS_PER_TASK + " نقطة 🔥", false)
+        }
+    }
+
+    // تُستدعى عند التراجع عن إكمال مهمة: تسحب النقاط المكتسبة منها
+    function revertTaskCompletion() {
+        let rewards = loadRewards()
+        rewards.points = Math.max(0, rewards.points - POINTS_PER_TASK)
+        saveRewards(rewards)
+        updateRewardsUI()
     }
 
     // ---------- الوضع المظلم ----------
@@ -166,6 +303,9 @@
             complete.style.display = "none"
             unComplete.style.display = "inline-block"
             syncTasksFromDOM()
+
+            pulseElement(itemDiv)
+            rewardTaskCompletion()
         })
 
         unComplete.addEventListener("click", function () {
@@ -174,6 +314,7 @@
             complete.style.display = "inline-block"
             unComplete.style.display = "none"
             syncTasksFromDOM()
+            revertTaskCompletion()
         })
 
         btnGroup.appendChild(remove)
@@ -212,6 +353,9 @@
             document.body.classList.add("dark-mode")
             darkMode.innerHTML = '<i class="fa-solid fa-lightbulb" style = "color: rgb(255, 214, 10);"></i>'
         }
+
+        // تحديث شريط المكافآت
+        updateRewardsUI()
     })
 </script>
 
